@@ -434,7 +434,7 @@ button:disabled{cursor:default}
       <div class="fold" id="moreFold"><div>
         <div class="sub">哪一天交貨</div>
         <div class="chips sm" id="days"></div>
-        <div class="field"><label for="due">或自己打日期（例如 11/28）</label><input id="due" type="text" inputmode="numeric" autocomplete="off" placeholder="不用就留空白"></div>
+        <div class="field"><label for="due">或自己打日期（打 28 就是 28 號，跨月打 105＝1/5）</label><input id="due" type="text" inputmode="numeric" autocomplete="off" placeholder="不用就留空白"></div>
         <div class="field"><label for="memo">備註</label><input id="memo" type="text" autocomplete="off" maxlength="100" placeholder="例如：要加辣"></div>
         <label class="check"><input type="checkbox" id="gift"> 這張是招待（不收錢）</label>
       </div></div>
@@ -986,6 +986,21 @@ function need(stepId, hintId, msg) {
   if (s.scrollIntoView) s.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' });
   buzz(40); return false;
 }
+/* ◆ normDue　交貨日怎麼打都認得：28（這個月 28 號，過了就是下個月）、1228、105、12/28、12.28、12 28、12月28日 → 回「12/28」；空白回 ''，看不懂回 null */
+function normDue(v) {
+  var s = String(v == null ? '' : v).trim().replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); });
+  if (!s) return '';
+  var now = new Date(), mo, d, m = s.match(/^(\d{1,2})\s*[\/\-.月\s]\s*(\d{1,2})\s*[日號号]?$/);
+  if (m) { mo = +m[1]; d = +m[2]; }
+  else if ((m = s.match(/^(\d{1,4})\s*[日號号]?$/))) {
+    var t = m[1];
+    if (t.length <= 2) { d = +t; mo = now.getMonth() + 1; if (d < now.getDate()) mo = mo % 12 + 1; }
+    else if (t.length === 3) { mo = +t.charAt(0); d = +t.slice(1); }
+    else { mo = +t.slice(0, 2); d = +t.slice(2); }
+  } else return null;
+  if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return null;
+  return mo + '/' + d;
+}
 /* ◆ checkNew　送出前檢查；7-11 資料沒填完可以先送、之後再補 */
 function checkNew() {
   if (!S.cust) return Promise.resolve(need('s1', 'h1', '請先打名字，點選顧客'));
@@ -995,10 +1010,12 @@ function checkNew() {
     if (code && !/^\d{6}$/.test(code)) return Promise.resolve(need('s3', 'h3', '店號是 6 碼數字'));
     if (tel && !/^09\d{8}$/.test(tel)) return Promise.resolve(need('s3', 'h3', '收件人手機要 09 開頭、共 10 碼'));
   }
-  if (due && !/^\d{1,2}\s*\/\s*\d{1,2}$/.test(due)) {
+  var nd = normDue(due);
+  if (nd === null) {
     $('moreBtn').setAttribute('aria-expanded', 'true'); $('moreFold').classList.add('open');
-    toast('交貨日請寫成 11/28 這樣', true); return Promise.resolve(false);
+    toast('交貨日看不懂，打 28 或 1228 就可以', true); return Promise.resolve(false);
   }
+  if (nd !== due) { $('due').value = nd; markDay(); }
   if (S.pick === '7-11' && (!$('store').value.trim() || !tel)) return ask('7-11 的門市或收件人手機還沒填。\n先送出，之後在訂單裡再補？', '先送出');
   return Promise.resolve(true);
 }
@@ -1190,7 +1207,7 @@ function renderSheet() {
         '<div class="field"><label for="eCode">店號（6 碼）</label><input id="eCode" type="text" inputmode="numeric" maxlength="6" autocomplete="off"></div></div>' +
         '<div class="two"><div class="field"><label for="eRname">收件人</label><input id="eRname" type="text" autocomplete="off" placeholder="不填＝顧客本人"></div>' +
         '<div class="field"><label for="eRtel">收件人手機</label><input id="eRtel" type="tel" inputmode="numeric" maxlength="10" autocomplete="off"></div></div></div></div>' +
-        '<div class="two"><div class="field"><label for="eDue">交貨日（例如 11/28）</label><input id="eDue" type="text" inputmode="numeric" autocomplete="off" placeholder="不用就留空白"></div><div></div></div>' +
+        '<div class="two"><div class="field"><label for="eDue">交貨日（打 28 或 1228 都可以）</label><input id="eDue" type="text" inputmode="numeric" autocomplete="off" placeholder="不用就留空白"></div><div></div></div>' +
         '<div class="field"><label for="eNote">備註</label><input id="eNote" type="text" maxlength="100" autocomplete="off" placeholder="點這裡打備註"></div>';
     } else {
       h += '<div class="ro">' + esc(itemsText(o.q, '、') + (o.old ? '、' + o.old : '')) + '<br>' +
@@ -1294,7 +1311,9 @@ function saveEdit(keepOpen) {
   if (!String(ED.name || '').trim()) { toast('顧客名字不能空白', true); return Promise.resolve(false); }
   if (ED.freeze && ED.code && !/^\d{6}$/.test(ED.code)) { toast('店號是 6 碼數字', true); return Promise.resolve(false); }
   if (ED.freeze && ED.rtel && !/^09\d{8}$/.test(ED.rtel)) { toast('收件人手機要 09 開頭、共 10 碼', true); return Promise.resolve(false); }
-  if (ED.due && !/^\d{1,2}\s*\/\s*\d{1,2}$/.test(String(ED.due).trim())) { toast('交貨日請寫成 11/28 這樣', true); return Promise.resolve(false); }
+  var nd = normDue(ED.due);
+  if (nd === null) { toast('交貨日看不懂，打 28 或 1228 就可以', true); return Promise.resolve(false); }
+  ED.due = nd;
   var q = {}; DATA.flavors.forEach(function (f) { q[f.col] = ED.q[f.col] || 0; });
   var o = CUR, back = JSON.parse(JSON.stringify(o)), amt = estAmt();
   var ch = { name: ED.name, q: q, freeze: ED.freeze, store: ED.store, code: ED.code, rname: ED.rname, rtel: ED.rtel, due: ED.due, note: ED.note };
